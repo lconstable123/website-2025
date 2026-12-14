@@ -61,7 +61,7 @@ export function buildCsv(kind: CsvKind, s: State): string {
     ]);
   }
   return lines([
-    ["Date", "Client", "Item", "Company", "Use", "Price", "Paid"],
-    ...sortExpenses(s.expenses).map((x) => [x.date, x.client, x.item, x.company, x.use, fix2(x.price), x.paid ? "Yes" : "No"]),
+    ["ID #", "Date", "Client", "Item", "Company", "Use", "Price", "Paid"],
+    ...sortExpenses(s.expenses).map((x) => [String(x.num), x.date, x.client, x.item, x.company, x.use, fix2(x.price), x.paid ? "Yes" : "No"]),
   ]);
 }

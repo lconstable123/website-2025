@@ -1,7 +1,7 @@
 // Reads the desktop app's records folder (Documents\LuckyTime\records): timesheet.csv, billing.csv,
 // expenses.csv, client-colors.csv and settings.ini.
 
-import { annotate, Entry, Expense, parseDate, parseMoney, parseNumber, parseTime, Period, uid } from "./model";
+import { annotate, Entry, Expense, numberExpenses, parseDate, parseMoney, parseNumber, parseTime, Period, uid } from "./model";
 
 export type Imported = {
   entries?: Entry[];
@@ -88,7 +88,7 @@ function parsePeriods(text: string): Period[] {
 }
 
 function parseExpenses(text: string): Expense[] {
-  const out: Expense[] = [];
+  const out: Omit<Expense, "num">[] = [];
   for (const f of dataLines(text)) {
     const date = parseDate(f[0] || "");
     if (!date) continue;
@@ -103,7 +103,7 @@ function parseExpenses(text: string): Expense[] {
       client: (f[6] ?? "").trim(),
     });
   }
-  return out;
+  return numberExpenses(out);
 }
 
 function parseHues(text: string): Record<string, number> {

@@ -23,6 +23,7 @@ export type Period = {
 
 export type Expense = {
   id: string;
+  num: number; // the ID # shown in the table; the same for the owner and the client
   date: string;
   item: string;
   company: string;
@@ -50,6 +51,16 @@ export const emptyState = (): State => ({
   clientHues: {},
 });
 
+export const nextExpenseNum = (x: { num?: number }[]) => x.reduce((a, e) => Math.max(a, e.num ?? 0), 0) + 1;
+
+/** Gives each expense without an ID # the next free one, oldest first. */
+export function numberExpenses(list: (Omit<Expense, "num"> & { num?: number })[]): Expense[] {
+  let next = nextExpenseNum(list);
+  const given = new Map<string, number>();
+  for (const x of [...list].sort((a, b) => a.date.localeCompare(b.date))) if (!x.num) given.set(x.id, next++);
+  return list.map((x) => ({ ...x, num: x.num || given.get(x.id)! }));
+}
+
 /** Fills in anything missing from a stored/imported document. */
 export function normalizeState(raw: unknown): State {
   const s = (raw && typeof raw === "object" ? raw : {}) as Partial<State>;
@@ -60,7 +71,7 @@ export function normalizeState(raw: unknown): State {
     entries: Array.isArray(s.entries) ? s.entries : [],
     // data saved before there was "OT paid": Paid covered the overtime too
     periods: Array.isArray(s.periods) ? s.periods.map((p) => ({ ...p, otPaid: p.otPaid ?? p.paid })) : [],
-    expenses: Array.isArray(s.expenses) ? s.expenses.map((x) => ({ ...x, client: x.client ?? "" })) : [],
+    expenses: Array.isArray(s.expenses) ? numberExpenses(s.expenses.map((x) => ({ ...x, client: x.client ?? "" }))) : [],
     clientHues: s.clientHues && typeof s.clientHues === "object" ? s.clientHues : {},
   };
 }

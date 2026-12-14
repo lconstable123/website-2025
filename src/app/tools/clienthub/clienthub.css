@@ -111,9 +111,10 @@
   .ch-table.ch-bill td.ch-del button { width: 26px; height: 26px; }
   .ch-table.ch-bill td.ch-check input { width: 18px; height: 18px; margin: 4px; }
 
-  /* expenses:  date | client  /  item  /  company, use  /  price, paid | x */
-  .ch-exp td.ch-date { grid-area: 1 / 1 / 2 / 3; }
-  .ch-exp td.ch-client { grid-area: 1 / 3 / 2 / 6; }
+  /* expenses:  id, date | client  /  item  /  company, use  /  price, paid | x */
+  .ch-exp td.ch-num { grid-area: 1 / 1 / 2 / 2; }
+  .ch-exp td.ch-date { grid-area: 1 / 2 / 2 / 4; }
+  .ch-exp td.ch-client { grid-area: 1 / 4 / 2 / 6; }
   .ch-exp td.ch-item { grid-area: 2 / 1 / 3 / 6; }
   .ch-exp td.ch-company { grid-area: 3 / 1 / 4 / 3; }
   .ch-exp td.ch-use { grid-area: 3 / 3 / 4 / 6; }
@@ -151,7 +152,7 @@
     grid-template-columns: 8px minmax(68px, 1fr) minmax(90px, 1.4fr) minmax(30px, 0.5fr) minmax(28px, 0.5fr) 13px;
   }
   /* taller than a timesheet line: the company sits above the item */
-  .ch-exp .ch-line-btn { grid-template-columns: 8px 42px minmax(0, 1fr) auto 12px; height: 46px; }
+  .ch-exp .ch-line-btn { grid-template-columns: 8px 30px 42px minmax(0, 1fr) auto 12px; height: 46px; }
   .ch-l-company, .ch-l-item { display: block; overflow: hidden; text-overflow: ellipsis; }
   .ch-l-company { font-size: 11px; line-height: 14px; color: rgb(0 0 0 / 0.5); }
   .ch-l-item { line-height: 18px; }

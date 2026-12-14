@@ -26,6 +26,7 @@ import {
   isWeekend,
   knownClients,
   lieuText,
+  nextExpenseNum,
   normalizeState,
   parseMoney,
   parseNumber,
@@ -868,7 +869,7 @@ function ExpensesTab({ s, update }: { s: State; update: Update }) {
       expenses: [
         ...st.expenses,
         // tagged for today's billing-period client to start with
-        { id, date: todayIso(), item: "", company: "", use: "", price: 0, paid: false, client: clientFor(todayIso(), st.periods) },
+        { id, num: nextExpenseNum(st.expenses), date: todayIso(), item: "", company: "", use: "", price: 0, paid: false, client: clientFor(todayIso(), st.periods) },
       ],
     }));
     setSelected(id);
@@ -899,6 +900,7 @@ function ExpensesTab({ s, update }: { s: State; update: Update }) {
           <thead className="bg-[#f7f8fa]">
             <tr className="border-b border-black/10">
               <th className="w-5" />
+              <th className={`${th} w-[50px]`}>ID #</th>
               <th className={`${th} w-[130px]`}>Date</th>
               <th className={`${th} w-[140px]`}>Client</th>
               <th className={th}>Item</th>
@@ -912,7 +914,7 @@ function ExpensesTab({ s, update }: { s: State; update: Update }) {
           <tbody>
             {list.length === 0 && (
               <tr className="ch-empty">
-                <td colSpan={9} className="px-4 py-10 text-center text-black/45">
+                <td colSpan={10} className="px-4 py-10 text-center text-black/45">
                   No expenses yet.
                 </td>
               </tr>
@@ -923,6 +925,7 @@ function ExpensesTab({ s, update }: { s: State; update: Update }) {
                 return (
                   <Line key={x.id} id={x.id} bg={x.paid ? C.paid : undefined} onOpen={() => openLine(x.id, setSelected)}>
                     <span className="ch-l-client" style={{ background: x.client ? clientCss(x.client, s.clientHues) : undefined }} />
+                    <span className="ch-l-num">#{x.num}</span>
                     <span className="ch-l-date">{fmtDate(x.date).slice(4, 9)}</span>
                     <span>
                       {x.company && <span className="ch-l-company">{x.company}</span>}
@@ -945,6 +948,9 @@ function ExpensesTab({ s, update }: { s: State; update: Update }) {
                   onClick={() => setSelected(x.id)}
                 >
                   <td className={`ch-mark ${td} text-center text-[10px] text-[#2996f0]`}>{narrow ? <DoneButton onClick={() => setSelected(null)} /> : sel ? "▶" : ""}</td>
+                  <td className={`ch-num ${td}`} data-label="ID #">
+                    <div className={ro}>{x.num}</div>
+                  </td>
                   <td className={`ch-date ${td}`}>
                     <EditCell
                       label="Date"
