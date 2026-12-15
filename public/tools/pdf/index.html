@@ -23,7 +23,19 @@
   @media (prefers-color-scheme: dark) {
     :root { --bg: #14161a; --panel: #1f2329; --ink: #e8eaee; --muted: #9aa3b2; --line: #343a44; --accent: #4c8dff; --accent-ink: #0b1220; }
   }
+  @font-face { font-family: 'EditMontserrat'; font-weight: 300; font-style: normal; src: url(/tools/pdf/fonts/Montserrat-Light.ttf); }
+  @font-face { font-family: 'EditMontserrat'; font-weight: 400; font-style: normal; src: url(/tools/pdf/fonts/Montserrat-Regular.ttf); }
+  @font-face { font-family: 'EditMontserrat'; font-weight: 400; font-style: italic; src: url(/tools/pdf/fonts/Montserrat-Italic.ttf); }
+  @font-face { font-family: 'EditMontserrat'; font-weight: 600; font-style: normal; src: url(/tools/pdf/fonts/Montserrat-SemiBold.ttf); }
+  @font-face { font-family: 'EditMontserrat'; font-weight: 700; font-style: normal; src: url(/tools/pdf/fonts/Montserrat-Bold.ttf); }
+  @font-face { font-family: 'EditMontserrat'; font-weight: 700; font-style: italic; src: url(/tools/pdf/fonts/Montserrat-BoldItalic.ttf); }
   * { box-sizing: border-box; }
+  .line { position: absolute; display: none; cursor: text; border-radius: 2px; }
+  .tool-edit .line { display: block; outline: 1px dashed rgba(37,99,235,.55); }
+  .line:hover { background: rgba(37,99,235,.14); }
+  .cover { position: absolute; pointer-events: none; }
+  .item.edit .t { line-height: 1.2; }
+  .item .t { text-rendering: geometricPrecision; }
   html, body { height: 100%; margin: 0; }
   body { background: var(--bg); color: var(--ink); font: 14px/1.4 system-ui, Segoe UI, sans-serif; display: flex; flex-direction: column; }
   #bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 20; }
@@ -84,6 +96,7 @@
   <span class="sep"></span>
   <button data-tool="select" class="on" title="Select / move (V)">↖ Select</button>
   <button data-tool="text" title="Add text (T)">T Text</button>
+  <button data-tool="edit" title="Edit existing text (E)">✎ Edit text</button>
   <button data-tool="tick" title="Add tick (C)">✓ Tick</button>
   <button data-tool="cross" title="Add cross (X)">✗ Cross</button>
   <button data-tool="sig" title="Add signature (S)">✍ Signature</button>
@@ -114,6 +127,7 @@
 
 <script src="/tools/pdf/lib/pdf.min.js"></script>
 <script src="/tools/pdf/lib/pdf-lib.min.js"></script>
+<script src="/tools/pdf/lib/fontkit.umd.min.js"></script>
 <script>
 pdfjsLib.GlobalWorkerOptions.workerSrc = '/tools/pdf/lib/pdf.worker.min.js';
 const $ = s => document.querySelector(s);
@@ -140,7 +154,7 @@ async function openFile(file) {
   if (!file) return;
   const bytes = new Uint8Array(await file.arrayBuffer());
   let doc;
-  try { doc = await pdfjsLib.getDocument({ data: bytes.slice() }).promise; }
+  try { doc = await pdfjsLib.getDocument({ data: bytes.slice(), disableFontFace: true }).promise; }
   catch (e) { toast('Could not open ' + file.name + ': ' + e.message); return; }
   snapshotTab();
   const t = { id: tabId++, bytes, doc, name: file.name, items: [], form: {}, undo: [], scroll: 0 };
@@ -199,20 +213,42 @@ async function renderAll() {
     const vz = page.getViewport({ scale: state.zoom });
     const div = document.createElement('div'); div.className = 'page';
     div.style.width = vz.width + 'px'; div.style.height = vz.height + 'px';
+    // one canvas pixel per screen pixel, smoothed by drawing 4x larger and halving twice
     const cv = document.createElement('canvas'); const dpr = window.devicePixelRatio || 1;
-    cv.width = vz.width * dpr; cv.height = vz.height * dpr; cv.style.width = vz.width + 'px'; cv.style.height = vz.height + 'px';
+    cv.width = Math.round(vz.width * dpr); cv.height = Math.round(vz.height * dpr);
+    cv.style.width = cv.width / dpr + 'px'; cv.style.height = cv.height / dpr + 'px';
+    div.style.width = cv.style.width; div.style.height = cv.style.height;
     const ov = document.createElement('div'); ov.className = 'overlay';
     div.append(cv, ov); host.append(div);
     state.pages[n-1] = { n, div, ov, w: v1.width, h: v1.height, v1 };
     ov.addEventListener('pointerdown', e => overlayDown(e, n-1));
-    await page.render({ canvasContext: cv.getContext('2d'), viewport: vz, transform: dpr !== 1 ? [dpr,0,0,dpr,0,0] : null, annotationMode: 2 }).promise;
+    await renderSmooth(page, vz, cv);
     if (my !== renderToken) return;
     const annots = await page.getAnnotations({ intent: 'display' });
     if (my !== renderToken) return;
     annots.filter(a => a.subtype === 'Widget').forEach(a => addWidget(a, n-1));
+    await addLines(page, n-1, cv, my);
+    if (my !== renderToken) return;
   }
   if (my === renderToken) state.items.forEach(drawItem);
 }
+
+// Draws the page up to 4x larger (capped at about 32 megapixels), then averages it down to the canvas size.
+async function renderSmooth(page, vz, cv) {
+  const most = Math.sqrt(32e6 / (cv.width * cv.height)), over = most >= 4 ? 4 : most >= 2 ? 2 : 1;
+  let big = document.createElement('canvas'); big.width = cv.width * over; big.height = cv.height * over;
+  await page.render({ canvasContext: big.getContext('2d'), viewport: vz, transform: [big.width / vz.width, 0, 0, big.height / vz.height, 0, 0], annotationMode: 2 }).promise;
+  while (big.width > cv.width * 2) {
+    const half = document.createElement('canvas'); half.width = big.width / 2; half.height = big.height / 2;
+    half.getContext('2d').drawImage(big, 0, 0, half.width, half.height); big = half;
+  }
+  cv.getContext('2d').drawImage(big, 0, 0, cv.width, cv.height);
+}
+
+// browser zoom or moving to another screen changes the pixel density: redraw so text stays sharp
+(function watchDensity() {
+  matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener('change', () => { watchDensity(); if (state.doc) renderAll(); }, { once: true });
+})();
 
 /* ---------- existing form fields ---------- */
 function addWidget(a, pi) {
@@ -245,6 +281,62 @@ function addWidget(a, pi) {
   P.ov.append(el);
 }
 
+/* ---------- editing existing text ---------- */
+// Finds runs of text on the page. Editing one covers the original with the page colour and writes the new text over it.
+async function addLines(page, pi, cv, my) {
+  const P = state.pages[pi], content = await page.getTextContent();
+  if (my !== renderToken) return;
+  const runs = [];
+  for (const i of content.items) {
+    if (!i.str) continue;
+    const m = pdfjsLib.Util.transform(P.v1.transform, i.transform);
+    if (Math.abs(m[1]) > 0.01 || m[0] <= 0) continue;          // rotated text is left alone
+    const size = Math.hypot(m[2], m[3]); let name = '';
+    try { name = page.commonObjs.get(i.fontName).name || ''; } catch {}
+    const prev = runs[runs.length - 1];
+    if (prev && prev.name === name && Math.abs(prev.base - m[5]) < 1 && Math.abs(prev.size - size) < 0.5 && m[4] - (prev.x + prev.w) < size * 1.2 && m[4] >= prev.x) {
+      if (m[4] - (prev.x + prev.w) > size * 0.15 && !/\s$/.test(prev.text) && !/^\s/.test(i.str)) prev.text += ' ';
+      prev.text += i.str; prev.w = m[4] + i.width - prev.x;
+    } else if (i.str.trim()) runs.push({ text: i.str, name, size, x: m[4], base: m[5], w: i.width, family: content.styles[i.fontName]?.fontFamily || '' });
+  }
+  for (const r of runs) {
+    const line = { ...r, text: r.text.replace(/\s+$/, ''), y: r.base - r.size * 0.95, h: r.size * 1.25, font: fontFor(r.name, r.family), key: pi + ':' + r.x.toFixed(1) + ':' + r.base.toFixed(1) };
+    const el = document.createElement('div'); el.className = 'line'; el.title = 'Edit this text';
+    const z = state.zoom; Object.assign(el.style, { left: line.x*z+'px', top: line.y*z+'px', width: line.w*z+'px', height: line.h*z+'px' });
+    el.onpointerdown = e => { if (state.tool !== 'edit' || spaceHeld) return; e.preventDefault(); e.stopPropagation(); startEdit(pi, line, cv); };
+    P.ov.append(el);
+  }
+}
+function fontFor(name, family) {
+  const n = name.toLowerCase();
+  const weight = /black|extrabold|semibold|demi/.test(n) ? (/semi|demi/.test(n) ? 600 : 700) : /bold/.test(n) ? 700 : /light|thin/.test(n) ? 300 : 400;
+  const italic = /italic|oblique/.test(n);
+  const base = /montserrat/.test(n) ? 'Montserrat' : /courier|mono/.test(n + family) ? 'Courier' : /times|georgia|garamond/.test(n) || family === 'serif' ? 'Times' : 'Helvetica';
+  return { base, weight, italic };
+}
+const cssFamily = f => f.base === 'Montserrat' ? 'EditMontserrat' : f.base === 'Courier' ? '"Courier New", monospace' : f.base === 'Times' ? '"Times New Roman", serif' : 'Helvetica, Arial, sans-serif';
+// page background and ink colour, read from the rendered pixels under the line
+function sampleColours(cv, pi, l) {
+  const k = cv.width / state.pages[pi].w, x = Math.max(0, Math.floor(l.x * k)), y = Math.max(0, Math.floor(l.y * k));
+  const d = cv.getContext('2d').getImageData(x, y, Math.max(1, Math.ceil(l.w * k)), Math.max(1, Math.ceil(l.h * k))).data;
+  const count = {}; for (let i = 0; i < d.length; i += 4) { const c = d[i] + ',' + d[i+1] + ',' + d[i+2]; count[c] = (count[c] || 0) + 1; }
+  const bg = Object.keys(count).sort((a, b) => count[b] - count[a])[0].split(',').map(Number);
+  let ink = bg, far = 0;
+  for (let i = 0; i < d.length; i += 4) { const dist = Math.abs(d[i]-bg[0]) + Math.abs(d[i+1]-bg[1]) + Math.abs(d[i+2]-bg[2]); if (dist > far) { far = dist; ink = [d[i], d[i+1], d[i+2]]; } }
+  const hex = c => '#' + c.map(v => v.toString(16).padStart(2, '0')).join('');
+  return { bg: hex(bg), color: hex(ink) };
+}
+function startEdit(pi, line, cv) {
+  let it = state.items.find(i => i.type === 'edit' && i.key === line.key);
+  if (!it) {
+    pushUndo();
+    it = { type: 'edit', id: uid++, page: pi, key: line.key, text: line.text, size: +line.size.toFixed(2), x: line.x, y: line.base - line.size * 0.95, font: line.font,
+           old: { x: line.x - 0.5, y: line.y, w: line.w + 1, h: line.h }, ...sampleColours(cv, pi, line) };
+    state.items.push(it); drawItem(it);
+  }
+  setTool('select'); select(it.id); document.querySelector('#it' + it.id + ' .t').focus();
+}
+
 /* ---------- items (text / tick / cross / signature) ---------- */
 function overlayDown(e, pi) {
   if (e.target !== state.pages[pi].ov) return;
@@ -268,10 +360,23 @@ const TICK = 'M10 55 L38 85 L90 15', CROSS = 'M12 12 L88 88 M88 12 L12 88';
 function drawItem(it) {
   const P = state.pages[it.page]; if (!P) return;
   document.getElementById('it' + it.id)?.remove();
+  document.getElementById('cv' + it.id)?.remove();
   const z = state.zoom, el = document.createElement('div');
   el.id = 'it' + it.id; el.className = 'item ' + (it.type === 'tick' || it.type === 'cross' ? 'mark' : it.type);
   el.style.left = it.x * z + 'px'; el.style.top = it.y * z + 'px';
-  if (it.type === 'text') {
+  if (it.type === 'edit') {
+    const c = document.createElement('div'); c.className = 'cover'; c.id = 'cv' + it.id;
+    Object.assign(c.style, { left: it.old.x*z+'px', top: it.old.y*z+'px', width: it.old.w*z+'px', height: it.old.h*z+'px', background: it.bg });
+    P.ov.append(c);
+    const t = document.createElement('div'); t.className = 't'; t.contentEditable = 'plaintext-only';
+    // line box centred on the same baseline the saved PDF uses
+    Object.assign(t.style, { fontSize: it.size*z+'px', color: it.color, fontFamily: cssFamily(it.font), fontWeight: it.font.weight, fontStyle: it.font.italic ? 'italic' : 'normal', fontKerning: 'none', fontVariantLigatures: 'none' });
+    t.textContent = it.text;
+    t.oninput = () => { it.text = t.innerText.replace(/\n$/, ''); };
+    t.onfocus = () => select(it.id);
+    t.onpointerdown = e => e.stopPropagation();
+    el.append(t);
+  } else if (it.type === 'text') {
     const t = document.createElement('div'); t.className = 't'; t.contentEditable = 'plaintext-only';
     t.style.fontSize = it.size * z + 'px'; t.style.color = it.color; t.textContent = it.text;
     t.oninput = () => { it.text = t.innerText.replace(/\n$/, ''); };
@@ -299,13 +404,13 @@ function select(id) {
   state.sel = id;
   document.querySelectorAll('.item').forEach(e => e.classList.toggle('sel', e.id === 'it' + id));
   const it = state.items.find(i => i.id === id);
-  if (it?.type === 'text') { $('#size').value = it.size; $('#color').value = it.color; }
+  if (it?.type === 'text' || it?.type === 'edit') { $('#size').value = it.size; $('#color').value = it.color; }
   else if (it?.color) $('#color').value = it.color;
 }
 function removeItem(id, undoable) {
   const i = state.items.findIndex(x => x.id === id); if (i < 0) return;
   if (undoable) pushUndo();
-  state.items.splice(i, 1); document.getElementById('it' + id)?.remove(); if (state.sel === id) state.sel = null;
+  state.items.splice(i, 1); document.getElementById('it' + id)?.remove(); document.getElementById('cv' + id)?.remove(); if (state.sel === id) state.sel = null;
 }
 function startDrag(e, it, el, mode) {
   e.preventDefault(); e.stopPropagation();
@@ -321,13 +426,13 @@ function startDrag(e, it, el, mode) {
   const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); };
   addEventListener('pointermove', mv); addEventListener('pointerup', up);
 }
-$('#size').oninput = () => { const it = state.items.find(i => i.id === state.sel); if (it?.type === 'text') { it.size = +$('#size').value || 14; drawItem(it); } };
+$('#size').oninput = () => { const it = state.items.find(i => i.id === state.sel); if (it?.type === 'text' || it?.type === 'edit') { it.size = +$('#size').value || 14; drawItem(it); } };
 $('#color').oninput = () => { const it = state.items.find(i => i.id === state.sel); if (it?.color) { it.color = $('#color').value; drawItem(it); } };
 
 /* ---------- toolbar ---------- */
 document.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => { if (b.dataset.tool === 'sig' && !state.sig) openSigDialog(); else setTool(b.dataset.tool); });
 $('#undo').onclick = doUndo;
-function doUndo() { const s = state.undo.pop(); if (!s) return; state.items = JSON.parse(s); state.sel = null; document.querySelectorAll('.item').forEach(e => e.remove()); state.items.forEach(drawItem); }
+function doUndo() { const s = state.undo.pop(); if (!s) return; state.items = JSON.parse(s); state.sel = null; document.querySelectorAll('.item, .cover').forEach(e => e.remove()); state.items.forEach(drawItem); }
 async function zoomTo(z, ax, ay) {
   const sc = $('#scroller'), nz = Math.max(0.4, Math.min(5, z)); if (!state.doc || nz === state.zoom) return;
   // keep the point under (ax, ay) (viewport px; default = centre) fixed while re-rendering crisply at the new scale
@@ -372,7 +477,7 @@ addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); save(); }
   if (typing) return;
   if ((e.key === 'Delete' || e.key === 'Backspace') && state.sel) removeItem(state.sel, true);
-  const m = { v: 'select', t: 'text', c: 'tick', x: 'cross', s: 'sig' }[e.key.toLowerCase()];
+  const m = { v: 'select', e: 'edit', t: 'text', c: 'tick', x: 'cross', s: 'sig' }[e.key.toLowerCase()];
   if (m && !e.ctrlKey) { if (m === 'sig' && !state.sig) openSigDialog(); else setTool(m); }
   if (e.key === 'Escape') setTool('select');
 });
@@ -426,7 +531,12 @@ $('#savedSig').onclick = () => { try { state.sig = JSON.parse(localStorage.getIt
 try { const s = localStorage.getItem('sig'); if (s) state.sig = JSON.parse(s); } catch {}
 
 /* ---------- save ---------- */
-const winAnsi = s => s.replace(/[^\x09\x0A\x20-\x7E\xA0-\xFF]/g, '?');
+const winAnsi = s => s.replace(/[^\x09\x0A\x20-\x7E\xA0-\xFF\u2013\u2014\u2018\u2019\u201C\u201D\u2022\u2026\u20AC\u2122]/g, '?');
+const loadBytes = url => new Promise((ok, fail) => {
+  const x = new XMLHttpRequest(); x.open('GET', url); x.responseType = 'arraybuffer';
+  x.onload = () => x.response && x.response.byteLength && x.status < 400 ? ok(x.response) : fail(new Error('Could not load ' + url));
+  x.onerror = () => fail(new Error('Could not load ' + url)); x.send();
+});
 async function save() {
   if (!state.bytes) return;
   try {
@@ -451,6 +561,18 @@ async function save() {
       }
     }
     const pages = pdf.getPages();
+    pdf.registerFontkit(fontkit);
+    const embedded = {};
+    async function editFont(f) {
+      const style = (f.weight >= 600 ? 'Bold' : '') + (f.italic ? (f.base === 'Times' ? 'Italic' : 'Oblique') : '');
+      if (f.base === 'Montserrat') {
+        const w = f.italic ? (f.weight >= 600 ? 'BoldItalic' : 'Italic') : f.weight >= 700 ? 'Bold' : f.weight >= 600 ? 'SemiBold' : f.weight < 400 ? 'Light' : 'Regular';
+        return embedded[w] ||= pdf.embedFont(await loadBytes('/tools/pdf/fonts/Montserrat-' + w + '.ttf'), { features: { liga: false, kern: false } });
+      }
+      const name = f.base === 'Times' ? (style ? 'TimesRoman' + style : 'TimesRoman') : f.base + style;
+      const key = f.base === 'Times' && style ? 'TimesRoman' + style : name;
+      return embedded[key] ||= pdf.embedFont(StandardFonts[key]);
+    }
     for (const it of state.items) {
       const pg = pages[it.page]; const col = it.color ? hexRgb(it.color) : undefined;
       // map on-screen (scale 1, y-down) coords to PDF user space, honouring page rotation and CropBox offset
@@ -459,7 +581,13 @@ async function save() {
       const o0 = toPdf(0, 0), ox1 = toPdf(1, 0);
       const ang = Math.atan2(ox1.y - o0.y, ox1.x - o0.x) * 180 / Math.PI;   // rotation of the view's x-axis in PDF space
       const rot = PDFLib.degrees(ang);
-      if (it.type === 'text') {
+      if (it.type === 'edit') {
+        const o = it.old, p = toPdf(o.x, o.y + o.h);
+        pg.drawRectangle({ x: p.x, y: p.y, width: o.w, height: o.h, color: hexRgb(it.bg), rotate: rot });
+        const f = await editFont(it.font);
+        const lines = (it.font.base === 'Montserrat' ? it.text : winAnsi(it.text)).split('\n');
+        lines.forEach((ln, i) => { if (ln) { const q = toPdf(it.x, it.y + it.size * 0.95 + i * it.size * 1.2); pg.drawText(ln, { x: q.x, y: q.y, size: it.size, font: f, color: col, rotate: rot }); } });
+      } else if (it.type === 'text') {
         const lines = winAnsi(it.text).split('\n');
         lines.forEach((ln, i) => { if (ln) { const p = toPdf(it.x, it.y + it.size * 0.95 + i * it.size * 1.2); pg.drawText(ln, { x: p.x, y: p.y, size: it.size, font, color: col, rotate: rot }); } });
       } else if (it.type === 'sig' && it.strokes) {
